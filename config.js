@@ -32,7 +32,7 @@ window.APP_CONFIG = {
    *    e.g. "https://diet-ai.yourname.workers.dev"
    *    Leave blank to disable the AI chat (manual logging still works).
    * ------------------------------------------------------------------------- */
-  workerUrl: "PASTE_CLOUDFLARE_WORKER_URL",
+  workerUrl: "https://h-bomb.halg9ab.workers.dev/",
 
   /* ---------------------------------------------------------------------------
    * 3) YOUR SETTINGS
