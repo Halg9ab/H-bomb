@@ -651,6 +651,7 @@ function closeModal() { $("#modal").classList.add("hidden"); }
 const TAB_ORDER = ["dashboard", "diet", "savings", "spending", "schedule"];
 const TAB_TITLES = { dashboard: "Dashboard", diet: "Diet", savings: "Savings", spending: "Spending", schedule: "Schedule" };
 let currentTab = "dashboard";
+let suppressClick = false; // set true right after a bar-drag so the click doesn't double-fire
 
 const pageEl = () => $(".content");
 const pageWidth = () => { const c = pageEl(); return (c && c.clientWidth) || window.innerWidth; };
@@ -699,6 +700,50 @@ function wirePager() {
   window.addEventListener("resize", () => { c.scrollLeft = TAB_ORDER.indexOf(currentTab) * pageWidth(); });
 }
 
+// Drag your finger ALONG the bottom bar to scrub between tabs (iOS-style).
+// The pages + pill follow your finger live, then snap to the nearest tab.
+function wireTabBarDrag() {
+  const bar = $(".tabbar");
+  const c = pageEl();
+  if (!bar || !c) return;
+
+  // continuous tab index (0..n-1) for a finger x-position on the bar
+  const idxFromX = (x) => {
+    const r = bar.getBoundingClientRect();
+    const pad = 8; // matches the bar's padding
+    const inner = r.width - pad * 2;
+    const f = inner > 0 ? (x - r.left - pad) / inner : 0; // 0..1 across the tabs
+    return Math.max(0, Math.min(TAB_ORDER.length - 1, f * TAB_ORDER.length - 0.5));
+  };
+
+  let dragging = false, moved = false, startX = 0;
+
+  bar.addEventListener("pointerdown", (e) => {
+    dragging = true; moved = false; startX = e.clientX;
+    c.style.scrollSnapType = "none";       // don't fight us while scrubbing
+    try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  bar.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    if (Math.abs(e.clientX - startX) > 4) moved = true;
+    e.preventDefault();
+    c.scrollLeft = idxFromX(e.clientX) * pageWidth(); // pages + pill track the finger
+  });
+
+  const finish = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    c.style.scrollSnapType = "";
+    const x = (e.clientX != null) ? e.clientX : startX;
+    const idx = Math.round(idxFromX(x));
+    c.scrollTo({ left: idx * pageWidth(), behavior: "smooth" }); // liquid snap
+    if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 400); }
+  };
+  bar.addEventListener("pointerup", finish);
+  bar.addEventListener("pointercancel", finish);
+}
+
 function wireStaticUI() {
   // sign in / out
   $("#btn-google").addEventListener("click", doGoogleSignIn);
@@ -711,11 +756,12 @@ function wireStaticUI() {
     if (!e.target.closest("#account-chip")) $("#account-menu").classList.add("hidden");
   });
 
-  // tabs (tap scrolls the pager to that page)
-  $$(".tab").forEach((t) => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+  // tabs (tap scrolls the pager; ignored right after a bar-drag)
+  $$(".tab").forEach((t) => t.addEventListener("click", () => { if (!suppressClick) switchTab(t.dataset.tab); }));
 
-  // horizontal paging — drag between tabs like iOS
+  // horizontal paging — swipe the pages, or drag along the bottom bar
   wirePager();
+  wireTabBarDrag();
 
   // ---- Diet: day navigation ----
   $("#day-prev").addEventListener("click", () => selectDay(shiftKey(state.selectedKey, -1)));
@@ -809,14 +855,18 @@ function wireStaticUI() {
   });
 
   // ---- Schedule form ----
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const localNow = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  $("#sch-when").value = localNow(); // start with "now" so the field isn't blank
   $("#sch-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!$("#sch-when").value) { toast("Pick a date & time"); return; }
     await addDoc(col("schedule"), {
       when: $("#sch-when").value,
       title: $("#sch-title").value.trim(),
       createdAt: serverTimestamp(),
     });
-    $("#sch-when").value = ""; $("#sch-title").value = "";
+    $("#sch-when").value = localNow(); $("#sch-title").value = "";
     toast("Added");
   });
   $("#sch-list").addEventListener("click", (e) => {
@@ -825,13 +875,23 @@ function wireStaticUI() {
   });
 }
 
-/* ---- Service worker ---- */
+/* ---- Service worker (auto-updates so new versions actually reach devices) ---- */
 function registerServiceWorker() {
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
-    });
-  }
+  if (!("serviceWorker" in navigator)) return;
+  // When a new service worker takes over, reload once to show the new version.
+  const hadController = !!navigator.serviceWorker.controller;
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshing || !hadController) return; // skip the very first install
+    refreshing = true;
+    location.reload();
+  });
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").then((reg) => {
+      reg.update();
+      setInterval(() => reg.update(), 30 * 60 * 1000); // check for updates every 30 min
+    }).catch(() => {});
+  });
 }
 
 /* GO */
