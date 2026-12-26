@@ -2,7 +2,7 @@
 # Deploy with:  cd worker && npx wrangler deploy
 # (first time:  npx wrangler login)
 
-name = "diet-ai"                 # your worker's name -> URL becomes diet-ai.<your-subdomain>.workers.dev
+name = "h-bomb"                  # must match your existing Worker so deploys keep the same URL
 main = "index.js"
 compatibility_date = "2024-11-01"
 
