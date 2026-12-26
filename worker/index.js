@@ -36,7 +36,7 @@ export default {
     message = String(message).slice(0, 500).trim();
     if (!message) return json({ items: [], reply: "Tell me what you ate, e.g. “250g maqluba”." }, 200, cors);
 
-    const model = env.MODEL || "gemini-2.5-flash";
+    const model = env.MODEL || "gemini-flash-latest";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`;
 
     const systemInstruction = {
