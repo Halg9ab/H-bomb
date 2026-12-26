@@ -142,22 +142,49 @@ async function boot() {
   });
 }
 
+// Turn a Firebase auth error into a clear, actionable message.
+function authErrorMessage(e) {
+  const code = (e && e.code) || "";
+  const host = location.hostname || "your site";
+  switch (code) {
+    case "auth/unauthorized-domain":
+      return `This domain isn't allowed in Firebase. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, then reload.`;
+    case "auth/operation-not-allowed":
+      return "Google sign-in isn't turned on. In Firebase Console → Authentication → Sign-in method, enable Google.";
+    case "auth/configuration-not-found":
+      return "Auth isn't set up in Firebase yet. Enable Google sign-in in Firebase Console → Authentication.";
+    case "auth/network-request-failed":
+      return "Network error reaching Google. Check your connection and try again.";
+    case "auth/popup-blocked":
+    case "auth/popup-closed-by-user":
+    case "auth/cancelled-popup-request":
+      return "The Google popup was blocked or closed. If you're using the installed app icon, try opening the site in Safari to sign in the first time.";
+    default:
+      return (e && (e.message || e.code)) || "Sign-in failed. Please try again.";
+  }
+}
+
 function showAuthError(e) {
   if (!e) return;
+  console.error("[auth]", e);               // full detail in the browser console
   const el = $("#auth-error");
-  if (el) el.textContent = e.message || String(e);
+  if (el) el.textContent = authErrorMessage(e);
 }
 
 /* ---- Auth ---- */
 async function doGoogleSignIn() {
   $("#auth-error").textContent = "";
+  if (!state.auth) { $("#auth-error").textContent = "Firebase didn't start. Check your config.js values."; return; }
   const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
   try {
     await signInWithPopup(state.auth, provider);
   } catch (e) {
+    console.error("[auth popup]", e);
     // Popups are often blocked inside installed iOS PWAs → fall back to redirect.
     if (["auth/popup-blocked", "auth/popup-closed-by-user", "auth/cancelled-popup-request",
          "auth/operation-not-supported-in-this-environment"].includes(e.code)) {
+      $("#auth-error").textContent = "Opening Google sign-in…";
       try { await signInWithRedirect(state.auth, provider); return; } catch (e2) { showAuthError(e2); }
     } else {
       showAuthError(e);
