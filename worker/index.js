@@ -59,21 +59,23 @@ export default {
       generationConfig: {
         temperature: 0.2,
         responseMimeType: "application/json",
+        // NOTE: the Gemini REST API wants schema types in UPPERCASE
+        // (OBJECT / ARRAY / STRING / NUMBER) — lowercase is rejected with a 400.
         responseSchema: {
-          type: "object",
+          type: "OBJECT",
           properties: {
-            reply: { type: "string" },
+            reply: { type: "STRING" },
             items: {
-              type: "array",
+              type: "ARRAY",
               items: {
-                type: "object",
+                type: "OBJECT",
                 properties: {
-                  name: { type: "string" },
-                  grams: { type: "number" },
-                  calories: { type: "number" },
-                  protein: { type: "number" },
-                  carbs: { type: "number" },
-                  fat: { type: "number" },
+                  name: { type: "STRING" },
+                  grams: { type: "NUMBER" },
+                  calories: { type: "NUMBER" },
+                  protein: { type: "NUMBER" },
+                  carbs: { type: "NUMBER" },
+                  fat: { type: "NUMBER" },
                 },
                 required: ["name", "grams", "calories", "protein", "carbs", "fat"],
               },
@@ -97,7 +99,8 @@ export default {
 
     if (!gRes.ok) {
       const t = await gRes.text().catch(() => "");
-      return json({ error: `Gemini ${gRes.status}: ${t.slice(0, 200)}` }, 502, cors);
+      // Pass through Gemini's real status + message so errors are debuggable.
+      return json({ error: `Gemini ${gRes.status}: ${t.slice(0, 300)}` }, gRes.status, cors);
     }
 
     const data = await gRes.json();
