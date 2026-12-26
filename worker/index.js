@@ -1,4 +1,5 @@
-/* =============================================================================
+/* v1 — deployed from GitHub via Cloudflare Workers Builds.
+ * =============================================================================
  * Cloudflare Worker — Gemini proxy for the diet AI chat.
  *
  * The website calls THIS worker (its URL goes in config.js). The worker holds
