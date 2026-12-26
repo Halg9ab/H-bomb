@@ -468,16 +468,31 @@ async function askWorker(message) {
   if (!CFG.workerUrl || String(CFG.workerUrl).startsWith("PASTE")) {
     throw new Error("AI isn't set up. Paste your Cloudflare Worker URL into config.js.");
   }
-  const res = await fetch(CFG.workerUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`Worker error ${res.status}. ${txt.slice(0, 140)}`);
+  // Abort if the worker takes too long, so the chat never hangs forever.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60000);
+  let res;
+  try {
+    res = await fetch(CFG.workerUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("Timed out — Gemini was slow. Try again.");
+    throw new Error("Couldn't reach the AI. Check your connection and the Worker URL.");
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json(); // { items: [...], reply? }
+  // The worker returns a friendly 'reply' even on error statuses (e.g. 503 busy),
+  // so prefer that over a raw status code when it's present.
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (data && data.reply) return { items: [], reply: data.reply };
+    throw new Error(`Worker error ${res.status}. ${data && data.error ? data.error.slice(0, 160) : ""}`);
+  }
+  return data; // { items: [...], reply? }
 }
 
 async function handleChatSubmit(e) {

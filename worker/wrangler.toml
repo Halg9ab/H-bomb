@@ -14,6 +14,9 @@ compatibility_date = "2024-11-01"
 #   https://generativelanguage.googleapis.com/v1beta/models?key=YOUR_GEMINI_KEY
 MODEL = "gemini-flash-latest"
 
+# If MODEL is overloaded (503), the worker retries, then falls back to this one.
+FALLBACK_MODEL = "gemini-flash-lite-latest"
+
 # CORS: which site may call this worker. "*" allows any origin (simplest).
 # To lock it down, set it to your GitHub Pages origin, e.g.
 #   ALLOWED_ORIGIN = "https://YOUR_GITHUB_USERNAME.github.io"

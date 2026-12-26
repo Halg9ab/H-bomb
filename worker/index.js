@@ -37,7 +37,9 @@ export default {
     if (!message) return json({ items: [], reply: "Tell me what you ate, e.g. “250g maqluba”." }, 200, cors);
 
     const model = env.MODEL || "gemini-flash-latest";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`;
+    // If the main model is overloaded (503) we retry it a few times, then fall
+    // back to this lighter model which usually has spare capacity.
+    const fallbackModel = env.FALLBACK_MODEL || "gemini-flash-lite-latest";
 
     const systemInstruction = {
       parts: [{
@@ -86,21 +88,24 @@ export default {
       },
     };
 
+    // Try the main model (with retries on overload), then the fallback model.
     let gRes;
     try {
-      gRes = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      gRes = await callGemini(model, body, env.GEMINI_API_KEY);
+      if (isBusy(gRes.status)) {
+        const fb = await callGemini(fallbackModel, body, env.GEMINI_API_KEY);
+        if (fb.ok || !isBusy(fb.status)) gRes = fb; // keep fallback unless it's also busy
+      }
     } catch (e) {
       return json({ error: "Could not reach Gemini: " + e.message }, 502, cors);
     }
 
     if (!gRes.ok) {
       const t = await gRes.text().catch(() => "");
-      // Pass through Gemini's real status + message so errors are debuggable.
-      return json({ error: `Gemini ${gRes.status}: ${t.slice(0, 300)}` }, gRes.status, cors);
+      const friendly = isBusy(gRes.status)
+        ? "Gemini is busy right now — please try again in a moment."
+        : `Gemini ${gRes.status}: ${t.slice(0, 300)}`;
+      return json({ items: [], reply: friendly, error: `Gemini ${gRes.status}: ${t.slice(0, 300)}` }, gRes.status, cors);
     }
 
     const data = await gRes.json();
@@ -121,4 +126,27 @@ function json(obj, status, cors) {
     status,
     headers: { "Content-Type": "application/json", ...cors },
   });
+}
+
+// Overloaded / rate-limited / transient server errors are worth retrying.
+function isBusy(status) {
+  return status === 429 || status === 500 || status === 503;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Call one Gemini model, retrying a few times on "busy" responses with backoff.
+async function callGemini(model, body, key) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+  const delays = [700, 1600, 3000]; // ms between the up-to-4 attempts
+  let res;
+  for (let i = 0; i <= delays.length; i++) {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok || !isBusy(res.status) || i === delays.length) return res;
+    await sleep(delays[i]);
+  }
+  return res;
 }
