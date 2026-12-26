@@ -12,10 +12,9 @@ compatibility_date = "2024-11-01"
 # For better estimates use "gemini-pro-latest". To pin an exact version, see the
 # list your key can use at:
 #   https://generativelanguage.googleapis.com/v1beta/models?key=YOUR_GEMINI_KEY
-MODEL = "gemini-flash-latest"
-
-# If MODEL is overloaded (503), the worker retries, then falls back to this one.
-FALLBACK_MODEL = "gemini-flash-lite-latest"
+# Primary is the fast, lightly-loaded model. Fallback is used if it's busy.
+MODEL = "gemini-flash-lite-latest"
+FALLBACK_MODEL = "gemini-flash-latest"
 
 # CORS: which site may call this worker. "*" allows any origin (simplest).
 # To lock it down, set it to your GitHub Pages origin, e.g.

@@ -36,10 +36,10 @@ export default {
     message = String(message).slice(0, 500).trim();
     if (!message) return json({ items: [], reply: "Tell me what you ate, e.g. “250g maqluba”." }, 200, cors);
 
-    const model = env.MODEL || "gemini-flash-latest";
-    // If the main model is overloaded (503) we retry it a few times, then fall
-    // back to this lighter model which usually has spare capacity.
-    const fallbackModel = env.FALLBACK_MODEL || "gemini-flash-lite-latest";
+    // Primary = the FAST, lightly-loaded model (quick replies). If it's busy we
+    // retry briefly, then fall back to the heavier flash model.
+    const model = env.MODEL || "gemini-flash-lite-latest";
+    const fallbackModel = env.FALLBACK_MODEL || "gemini-flash-latest";
 
     const systemInstruction = {
       parts: [{
@@ -60,6 +60,7 @@ export default {
       contents: [{ role: "user", parts: [{ text: message }] }],
       generationConfig: {
         temperature: 0.2,
+        maxOutputTokens: 600, // replies are tiny JSON — cap it so generation is fast
         responseMimeType: "application/json",
         // NOTE: the Gemini REST API wants schema types in UPPERCASE
         // (OBJECT / ARRAY / STRING / NUMBER) — lowercase is rejected with a 400.
@@ -137,7 +138,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Call one Gemini model, retrying a few times on "busy" responses with backoff.
 async function callGemini(model, body, key) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
-  const delays = [700, 1600, 3000]; // ms between the up-to-4 attempts
+  const delays = [600, 1400]; // short backoff; up to 3 attempts, then fall back
   let res;
   for (let i = 0; i <= delays.length; i++) {
     res = await fetch(url, {
