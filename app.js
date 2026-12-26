@@ -122,6 +122,11 @@ async function boot() {
     return;
   }
 
+  // Wire up the UI (tabs, pager, forms) FIRST, so gestures work even if
+  // Firebase init has a hiccup.
+  wireStaticUI();
+  registerServiceWorker();
+
   const app = initializeApp(CFG.firebase);
   state.auth = getAuth(app);
   state.db = getFirestore(app);
@@ -135,9 +140,6 @@ async function boot() {
     if (user) onSignedIn(user);
     else onSignedOut();
   });
-
-  wireStaticUI();
-  registerServiceWorker();
 }
 
 function showAuthError(e) {
@@ -623,93 +625,51 @@ const TAB_ORDER = ["dashboard", "diet", "savings", "spending", "schedule"];
 const TAB_TITLES = { dashboard: "Dashboard", diet: "Diet", savings: "Savings", spending: "Spending", schedule: "Schedule" };
 let currentTab = "dashboard";
 
-// Move the glass pill under the active tab.
-function moveIndicator(index) {
+const pageEl = () => $(".content");
+const pageWidth = () => { const c = pageEl(); return (c && c.clientWidth) || window.innerWidth; };
+
+// Reflect the (possibly fractional) page position on the title, tabs and pill.
+function updateChrome(frac) {
+  const clamped = Math.max(0, Math.min(TAB_ORDER.length - 1, frac));
   const ind = $(".tab-indicator");
-  if (ind) ind.style.transform = `translateX(${index * 100}%)`;
-}
-
-// dir: "left" = moving to a later tab (content slides in from the right),
-//      "right" = moving to an earlier tab, undefined = plain fade.
-function switchTab(name, dir) {
-  if (!TAB_ORDER.includes(name)) return;
-  currentTab = name;
-  const index = TAB_ORDER.indexOf(name);
-
-  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
-  $$(".view").forEach((v) => v.classList.toggle("hidden", v.dataset.view !== name));
-  $("#view-title").textContent = TAB_TITLES[name] || "";
-  moveIndicator(index);
-
-  const active = $(`.view[data-view="${name}"]`);
-  if (active) {
-    active.classList.remove("dragging");
-    active.style.transform = "";
-    active.style.opacity = "";
-    const anim = dir === "left" ? "slide-from-right .28s ease both"
-              : dir === "right" ? "slide-from-left .28s ease both"
-              : "fade-in .28s ease both";
-    active.style.animation = "none"; void active.offsetWidth; active.style.animation = anim;
+  if (ind) ind.style.transform = `translateX(${clamped * 100}%)`; // pill glides with your finger
+  const name = TAB_ORDER[Math.round(clamped)];
+  if (name !== currentTab) {
+    currentTab = name;
+    $("#view-title").textContent = TAB_TITLES[name] || "";
+    $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   }
 }
 
-// Go to the tab `delta` steps away (±1), if it exists.
-function stepTab(delta) {
-  const i = TAB_ORDER.indexOf(currentTab);
-  const j = i + delta;
-  if (j < 0 || j >= TAB_ORDER.length) return;
-  switchTab(TAB_ORDER[j], delta > 0 ? "left" : "right");
+// Programmatic tab change (tapping a tab): smooth-scroll the pager to that page.
+function switchTab(name) {
+  const i = TAB_ORDER.indexOf(name);
+  const c = pageEl();
+  if (i < 0 || !c) return;
+  c.scrollTo({ left: i * pageWidth(), behavior: "smooth" });
+  currentTab = name; // the scroll handler keeps the pill in sync as it glides
+  $("#view-title").textContent = TAB_TITLES[name] || "";
+  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
 }
 
-// Swipe / drag anywhere on the content area to move between tabs.
-function wireSwipe() {
-  const content = $(".content");
-  if (!content) return;
-  let startX = 0, startY = 0, dragging = false, decided = false, view = null;
-  const SKIP = "input, textarea, select, button, .chat-log, .seg, .day-input-hidden, .goal-input";
-
-  content.addEventListener("touchstart", (e) => {
-    if (e.touches.length !== 1 || e.target.closest(SKIP)) { view = null; return; }
-    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
-    dragging = false; decided = false;
-    view = $(`.view[data-view="${currentTab}"]`);
+// Horizontal paging — the pages follow your finger, and the pill tracks along.
+function wirePager() {
+  const c = pageEl();
+  if (!c) return;
+  const ind = $(".tab-indicator");
+  let ticking = false;
+  c.addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      const frac = c.scrollLeft / (pageWidth() || 1);
+      if (ind) ind.style.transform = `translateX(${Math.max(0, Math.min(TAB_ORDER.length - 1, frac)) * 100}%)`;
+      updateChrome(frac);
+      ticking = false;
+    });
   }, { passive: true });
-
-  content.addEventListener("touchmove", (e) => {
-    if (!view) return;
-    const dx = e.touches[0].clientX - startX;
-    const dy = e.touches[0].clientY - startY;
-    if (!decided) {
-      // decide once whether this is a horizontal swipe or a vertical scroll
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      decided = true;
-      dragging = Math.abs(dx) > Math.abs(dy) * 1.3;
-      if (dragging) view.classList.add("dragging");
-    }
-    if (!dragging) return;
-    e.preventDefault(); // we own the horizontal gesture now
-    const i = TAB_ORDER.indexOf(currentTab);
-    let d = dx;
-    // rubber-band at the ends
-    if ((i === 0 && d > 0) || (i === TAB_ORDER.length - 1 && d < 0)) d *= 0.32;
-    view.style.transform = `translateX(${d}px)`;
-    view.style.opacity = String(1 - Math.min(Math.abs(d) / 420, 0.45));
-  }, { passive: false });
-
-  const end = (e) => {
-    if (!view || !dragging) { if (view) view = null; return; }
-    const dx = (e.changedTouches ? e.changedTouches[0].clientX : 0) - startX;
-    const v = view; view = null; dragging = false;
-    v.classList.remove("dragging");
-    v.style.transition = "transform .2s ease, opacity .2s ease";
-    v.style.transform = ""; v.style.opacity = "";
-    setTimeout(() => { v.style.transition = ""; }, 220);
-    const THRESH = 55;
-    if (dx <= -THRESH) stepTab(1);
-    else if (dx >= THRESH) stepTab(-1);
-  };
-  content.addEventListener("touchend", end, { passive: true });
-  content.addEventListener("touchcancel", end, { passive: true });
+  // keep the current page aligned after a resize / rotation
+  window.addEventListener("resize", () => { c.scrollLeft = TAB_ORDER.indexOf(currentTab) * pageWidth(); });
 }
 
 function wireStaticUI() {
@@ -724,15 +684,11 @@ function wireStaticUI() {
     if (!e.target.closest("#account-chip")) $("#account-menu").classList.add("hidden");
   });
 
-  // tabs (click animates in the correct direction based on tab order)
-  $$(".tab").forEach((t) => t.addEventListener("click", () => {
-    const from = TAB_ORDER.indexOf(currentTab);
-    const to = TAB_ORDER.indexOf(t.dataset.tab);
-    switchTab(t.dataset.tab, to > from ? "left" : to < from ? "right" : undefined);
-  }));
+  // tabs (tap scrolls the pager to that page)
+  $$(".tab").forEach((t) => t.addEventListener("click", () => switchTab(t.dataset.tab)));
 
-  // swipe/drag between tabs
-  wireSwipe();
+  // horizontal paging — drag between tabs like iOS
+  wirePager();
 
   // ---- Diet: day navigation ----
   $("#day-prev").addEventListener("click", () => selectDay(shiftKey(state.selectedKey, -1)));
