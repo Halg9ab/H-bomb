@@ -17,12 +17,12 @@ window.APP_CONFIG = {
    *    hiding these.
    * ------------------------------------------------------------------------- */
   firebase: {
-    apiKey: "PASTE_FIREBASE_API_KEY",
-    authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-    projectId: "PASTE_PROJECT_ID",
-    storageBucket: "PASTE_PROJECT_ID.appspot.com",
-    messagingSenderId: "PASTE_SENDER_ID",
-    appId: "PASTE_APP_ID",
+    apiKey: "AIzaSyAbS0T2IQNPtprDgOq5gR-EY4huOvjuX0w",
+    authDomain: "h-bomb-55f2f.firebaseapp.com",
+    projectId: "h-bomb-55f2f",
+    storageBucket: "h-bomb-55f2f.firebasestorage.app",
+    messagingSenderId: "397681747443",
+    appId: "1:397681747443:web:5c0846e16d65dba9d01e86",
   },
 
   /* ---------------------------------------------------------------------------
