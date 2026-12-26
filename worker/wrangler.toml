@@ -1,0 +1,20 @@
+# Cloudflare Worker config for the Gemini diet-AI proxy.
+# Deploy with:  cd worker && npx wrangler deploy
+# (first time:  npx wrangler login)
+
+name = "diet-ai"                 # your worker's name -> URL becomes diet-ai.<your-subdomain>.workers.dev
+main = "index.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+# Gemini model. "gemini-2.5-flash" is fast + cheap. You can also use
+# "gemini-2.5-pro" for better estimates, or "gemini-2.0-flash".
+MODEL = "gemini-2.5-flash"
+
+# CORS: which site may call this worker. "*" allows any origin (simplest).
+# To lock it down, set it to your GitHub Pages origin, e.g.
+#   ALLOWED_ORIGIN = "https://YOUR_GITHUB_USERNAME.github.io"
+ALLOWED_ORIGIN = "*"
+
+# The Gemini API key is a SECRET, not a var. Set it once (never commit it):
+#   npx wrangler secret put GEMINI_API_KEY

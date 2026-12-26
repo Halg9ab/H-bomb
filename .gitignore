@@ -1,0 +1,8 @@
+# Cloudflare Worker local files
+worker/node_modules/
+worker/.wrangler/
+.dev.vars
+
+# OS junk
+.DS_Store
+Thumbs.db
