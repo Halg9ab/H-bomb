@@ -619,14 +619,97 @@ function closeModal() { $("#modal").classList.add("hidden"); }
 /* ===========================================================================
  * STATIC UI WIRING
  * ======================================================================== */
-function switchTab(name) {
+const TAB_ORDER = ["dashboard", "diet", "savings", "spending", "schedule"];
+const TAB_TITLES = { dashboard: "Dashboard", diet: "Diet", savings: "Savings", spending: "Spending", schedule: "Schedule" };
+let currentTab = "dashboard";
+
+// Move the glass pill under the active tab.
+function moveIndicator(index) {
+  const ind = $(".tab-indicator");
+  if (ind) ind.style.transform = `translateX(${index * 100}%)`;
+}
+
+// dir: "left" = moving to a later tab (content slides in from the right),
+//      "right" = moving to an earlier tab, undefined = plain fade.
+function switchTab(name, dir) {
+  if (!TAB_ORDER.includes(name)) return;
+  currentTab = name;
+  const index = TAB_ORDER.indexOf(name);
+
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $$(".view").forEach((v) => v.classList.toggle("hidden", v.dataset.view !== name));
-  const titles = { dashboard: "Dashboard", diet: "Diet", savings: "Savings", spending: "Spending", schedule: "Schedule" };
-  $("#view-title").textContent = titles[name] || "";
-  // re-trigger the fade animation
+  $("#view-title").textContent = TAB_TITLES[name] || "";
+  moveIndicator(index);
+
   const active = $(`.view[data-view="${name}"]`);
-  if (active) { active.style.animation = "none"; void active.offsetWidth; active.style.animation = ""; }
+  if (active) {
+    active.classList.remove("dragging");
+    active.style.transform = "";
+    active.style.opacity = "";
+    const anim = dir === "left" ? "slide-from-right .28s ease both"
+              : dir === "right" ? "slide-from-left .28s ease both"
+              : "fade-in .28s ease both";
+    active.style.animation = "none"; void active.offsetWidth; active.style.animation = anim;
+  }
+}
+
+// Go to the tab `delta` steps away (±1), if it exists.
+function stepTab(delta) {
+  const i = TAB_ORDER.indexOf(currentTab);
+  const j = i + delta;
+  if (j < 0 || j >= TAB_ORDER.length) return;
+  switchTab(TAB_ORDER[j], delta > 0 ? "left" : "right");
+}
+
+// Swipe / drag anywhere on the content area to move between tabs.
+function wireSwipe() {
+  const content = $(".content");
+  if (!content) return;
+  let startX = 0, startY = 0, dragging = false, decided = false, view = null;
+  const SKIP = "input, textarea, select, button, .chat-log, .seg, .day-input-hidden, .goal-input";
+
+  content.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1 || e.target.closest(SKIP)) { view = null; return; }
+    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+    dragging = false; decided = false;
+    view = $(`.view[data-view="${currentTab}"]`);
+  }, { passive: true });
+
+  content.addEventListener("touchmove", (e) => {
+    if (!view) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (!decided) {
+      // decide once whether this is a horizontal swipe or a vertical scroll
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      decided = true;
+      dragging = Math.abs(dx) > Math.abs(dy) * 1.3;
+      if (dragging) view.classList.add("dragging");
+    }
+    if (!dragging) return;
+    e.preventDefault(); // we own the horizontal gesture now
+    const i = TAB_ORDER.indexOf(currentTab);
+    let d = dx;
+    // rubber-band at the ends
+    if ((i === 0 && d > 0) || (i === TAB_ORDER.length - 1 && d < 0)) d *= 0.32;
+    view.style.transform = `translateX(${d}px)`;
+    view.style.opacity = String(1 - Math.min(Math.abs(d) / 420, 0.45));
+  }, { passive: false });
+
+  const end = (e) => {
+    if (!view || !dragging) { if (view) view = null; return; }
+    const dx = (e.changedTouches ? e.changedTouches[0].clientX : 0) - startX;
+    const v = view; view = null; dragging = false;
+    v.classList.remove("dragging");
+    v.style.transition = "transform .2s ease, opacity .2s ease";
+    v.style.transform = ""; v.style.opacity = "";
+    setTimeout(() => { v.style.transition = ""; }, 220);
+    const THRESH = 55;
+    if (dx <= -THRESH) stepTab(1);
+    else if (dx >= THRESH) stepTab(-1);
+  };
+  content.addEventListener("touchend", end, { passive: true });
+  content.addEventListener("touchcancel", end, { passive: true });
 }
 
 function wireStaticUI() {
@@ -641,8 +724,15 @@ function wireStaticUI() {
     if (!e.target.closest("#account-chip")) $("#account-menu").classList.add("hidden");
   });
 
-  // tabs
-  $$(".tab").forEach((t) => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+  // tabs (click animates in the correct direction based on tab order)
+  $$(".tab").forEach((t) => t.addEventListener("click", () => {
+    const from = TAB_ORDER.indexOf(currentTab);
+    const to = TAB_ORDER.indexOf(t.dataset.tab);
+    switchTab(t.dataset.tab, to > from ? "left" : to < from ? "right" : undefined);
+  }));
+
+  // swipe/drag between tabs
+  wireSwipe();
 
   // ---- Diet: day navigation ----
   $("#day-prev").addEventListener("click", () => selectDay(shiftKey(state.selectedKey, -1)));

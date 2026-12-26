@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <!-- viewport-fit=cover lets us use the iPhone safe-area insets -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#eef2fb" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f2ece3" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#14110d" media="(prefers-color-scheme: dark)" />
 
   <title>Life Log</title>
 
@@ -17,6 +17,11 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" href="icons/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" href="icons/icon-192.png" />
+
+  <!-- elegant serif for headings (falls back to Georgia offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&display=swap" rel="stylesheet" />
 
   <link rel="stylesheet" href="styles.css" />
 
@@ -110,8 +115,8 @@
               <svg viewBox="0 0 120 120" class="ring">
                 <defs>
                   <linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stop-color="#5ec8d8" />
-                    <stop offset="1" stop-color="#4a6cf7" />
+                    <stop offset="0" stop-color="#c9794e" />
+                    <stop offset="1" stop-color="#7e4a30" />
                   </linearGradient>
                 </defs>
                 <circle class="ring-bg" cx="60" cy="60" r="52" />
@@ -231,6 +236,7 @@
 
     <!-- Floating glass bottom tab bar -->
     <nav class="tabbar glass" role="tablist">
+      <span class="tab-indicator" aria-hidden="true"></span>
       <button class="tab active" data-tab="dashboard"><span class="tab-ico">🏠</span><span class="tab-label">Home</span></button>
       <button class="tab" data-tab="diet"><span class="tab-ico">🍽️</span><span class="tab-label">Diet</span></button>
       <button class="tab" data-tab="savings"><span class="tab-ico">🏦</span><span class="tab-label">Savings</span></button>
