@@ -57,5 +57,5 @@ window.APP_CONFIG = {
   // How to get your User ID: sign in, tap your photo (top-right) → "Copy my User ID".
   // (For real protection, also paste the same ID into firestore.rules — see README.)
   // ---------------------------------------------------------------------------
-  allowedUids: [],
+  allowedUids: ["o2RpvRCwn8OVAVzPGBGCPbmgjiV2"],
 };

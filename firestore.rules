@@ -1,15 +1,17 @@
 rules_version = '2';
 
-// Life Log security rules.
-// Every piece of data lives under users/{uid}/... and can ONLY be read or
-// written by that same signed-in user. Nobody else — not even another logged-in
-// account — can touch your data.
+// Life Log security rules — LOCKED TO ONE ACCOUNT.
+// Only this exact Firebase user can read or write ANY data. Every other
+// account (even signed-in) is denied. This is the real lock; the in-app
+// check is just UX on top of it.
+//
+// If you ever need to change which account is allowed, replace the UID below.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // All of a user's data is namespaced under their uid.
     match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if request.auth != null
+        && request.auth.uid == "o2RpvRCwn8OVAVzPGBGCPbmgjiV2";
     }
 
     // Everything else is denied by default.

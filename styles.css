@@ -208,23 +208,43 @@ input { font-family: inherit; }
 .btn.small { padding: 7px 12px; font-size: 13px; }
 
 .icon-btn {
-  width: 40px; height: 40px; border-radius: 50%; font-size: 22px; line-height: 1;
-  border: 1px solid var(--field-brd); background: var(--field-bg); color: var(--text);
+  width: 42px; height: 42px; border-radius: 50%; font-size: 22px; line-height: 1;
+  color: var(--text);
+  background: var(--field-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  border: 1px solid var(--glass-brd);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 12px rgba(60, 40, 25, 0.10);
+  transition: transform .1s ease, box-shadow .2s ease;
 }
-.icon-btn:active { transform: scale(0.92); }
+.icon-btn:active { transform: scale(0.9); }
 
 input[type=text], input[type=number], input[type=date],
 input[type=datetime-local], .goal-input, .chat-input {
-  width: 100%; padding: 12px 14px; font-size: 16px; /* 16px avoids iOS zoom */
+  width: 100%; padding: 14px 16px; font-size: 16px; /* 16px avoids iOS zoom */
   color: var(--text);
+  /* frosted glass, iPhone-style */
   background: var(--field-bg);
-  border: 1px solid var(--field-brd);
-  border-radius: var(--radius-sm);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--glass-brd);
+  border-radius: 18px;
   outline: none;
+  /* inner top highlight + soft drop shadow give it depth */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(60, 40, 25, 0.10);
+  transition: border-color .2s ease, box-shadow .2s ease, transform .08s ease, background .2s ease;
   /* iOS date/time inputs have a wide intrinsic size — stop them overflowing */
   min-width: 0; max-width: 100%;
 }
-input:focus { border-color: var(--accent); }
+input::placeholder { color: var(--text-soft); }
+/* focus: accent ring glow */
+input:focus, .goal-input:focus, .chat-input:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 3px rgba(168, 93, 58, 0.18), 0 8px 20px rgba(60, 40, 25, 0.14);
+}
+input:active { transform: scale(0.995); }
+/* date/time bars read as tappable */
+input[type=date], input[type=datetime-local] { cursor: pointer; }
 
 /* iOS: native date/time controls ignore width unless appearance is reset.
    This is what actually stops the bar from spilling outside its card. */
@@ -253,9 +273,15 @@ input[type=datetime-local]::-webkit-calendar-picker-indicator {
 .day-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 16px; }
 .day-label {
   min-width: 150px; text-align: center; font-weight: 700; font-size: 16px;
-  padding: 10px 14px; border-radius: var(--radius-sm);
-  background: var(--field-bg); border: 1px solid var(--field-brd); color: var(--text);
+  padding: 11px 18px; border-radius: 999px; color: var(--text);
+  background: var(--field-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--glass-brd);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(60, 40, 25, 0.10);
+  transition: transform .08s ease, box-shadow .2s ease;
 }
+.day-label:active { transform: scale(0.97); }
 .day-input-hidden { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 
 /* goal ring */
