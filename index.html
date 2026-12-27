@@ -53,15 +53,15 @@
     <header class="topbar glass">
       <div class="topbar-inner">
         <h2 id="view-title">Dashboard</h2>
-        <button id="account-chip" class="account-chip" title="Account">
+        <div id="account-chip" class="account-chip" title="Account" role="button" tabindex="0">
           <img id="account-avatar" alt="" />
           <span id="account-menu" class="account-menu hidden">
             <span id="account-email" class="muted small"></span>
             <span id="account-uid" class="muted small" style="word-break:break-all"></span>
-            <button id="btn-copy-uid" class="btn btn-ghost small">Copy my User ID</button>
-            <button id="btn-signout" class="btn btn-ghost small">Sign out</button>
+            <button id="btn-copy-uid" type="button" class="btn btn-ghost small">Copy my User ID</button>
+            <button id="btn-signout" type="button" class="btn btn-ghost small">Sign out</button>
           </span>
-        </button>
+        </div>
       </div>
     </header>
 
