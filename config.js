@@ -47,4 +47,15 @@ window.APP_CONFIG = {
 
   // Currency symbol shown on Savings / Spending.
   currency: "BD",
+
+  // ---------------------------------------------------------------------------
+  // LOCK THE APP TO YOUR ACCOUNT(S)
+  // Paste your Firebase User ID(s) here. When this list has any value, anyone
+  // who signs in with a different account is signed out immediately.
+  // Leave it empty []  to allow any Google account (each person still only ever
+  // sees their own data).
+  // How to get your User ID: sign in, tap your photo (top-right) → "Copy my User ID".
+  // (For real protection, also paste the same ID into firestore.rules — see README.)
+  // ---------------------------------------------------------------------------
+  allowedUids: [],
 };

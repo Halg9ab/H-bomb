@@ -193,6 +193,16 @@ async function doGoogleSignIn() {
 }
 
 function onSignedIn(user) {
+  // Lock to allowed account(s): kick out anyone who isn't on the list.
+  const allow = (CFG.allowedUids || []).filter(Boolean);
+  if (allow.length && !allow.includes(user.uid)) {
+    $("#app").classList.add("hidden");
+    $("#auth-screen").classList.remove("hidden");
+    $("#auth-error").textContent = "This account isn't allowed. Signing out…";
+    signOut(state.auth);
+    return;
+  }
+
   state.uid = user.uid;
   $("#auth-screen").classList.add("hidden");
   $("#app").classList.remove("hidden");
@@ -202,6 +212,7 @@ function onSignedIn(user) {
   av.src = user.photoURL || "icons/icon-192.png";
   av.referrerPolicy = "no-referrer";
   $("#account-email").textContent = user.email || "";
+  $("#account-uid").textContent = "User ID: " + user.uid;
 
   // reset to today on fresh sign-in
   state.todayKey = tzDayKey();
@@ -748,8 +759,12 @@ function wireStaticUI() {
   // sign in / out
   $("#btn-google").addEventListener("click", doGoogleSignIn);
   $("#btn-signout").addEventListener("click", () => signOut(state.auth));
+  $("#btn-copy-uid").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(state.uid || ""); toast("User ID copied"); }
+    catch (_) { toast(state.uid || "No ID"); } // fallback: show it so it can be copied by hand
+  });
   $("#account-chip").addEventListener("click", (e) => {
-    if (e.target.closest("#btn-signout")) return;
+    if (e.target.closest("#btn-signout") || e.target.closest("#btn-copy-uid")) return;
     $("#account-menu").classList.toggle("hidden");
   });
   document.addEventListener("click", (e) => {
