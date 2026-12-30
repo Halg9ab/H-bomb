@@ -8,7 +8,7 @@
  * pick up the new version.
  * ========================================================================== */
 
-const CACHE_VERSION = "life-log-v3";
+const CACHE_VERSION = "life-log-v4";
 
 // Static app shell files (same-origin only). Paths are relative to the SW scope.
 const SHELL = [

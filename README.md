@@ -1,7 +1,9 @@
 # Life Log
 
 A personal, single-user life-logging PWA: **Diet** (calorie + macro tracker with AI
-food chat), **Savings**, **Spending**, **Schedule**, and a **Dashboard**. Plain
+food chat), **Savings** (with named piggy banks in different shapes, each with an
+optional goal), **Spending** (category insights, trends, top spots, monthly
+budgets), **Schedule**, and a **Dashboard**. Plain
 HTML/CSS/JS — no build step. Installable to your Home Screen, syncs live across
 iPhone, iPad, PC and laptop via Firebase, and the AI chat runs through a Cloudflare
 Worker so your Gemini key is never in the website.

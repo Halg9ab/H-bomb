@@ -9,6 +9,8 @@
  *   users/{uid}/savings/{autoId}       -> { date, amount, note, createdAt }
  *   users/{uid}/spending/{autoId}      -> { date, amount, category, note, createdAt }
  *   users/{uid}/schedule/{autoId}      -> { when, title, createdAt }
+ *   users/{uid}/settings/budgets       -> { total:Number, cats:{ [category]:Number } }
+ *   users/{uid}/jars/{autoId}          -> { name, shape, color, goal, balance, history:[...], createdAt }
  * ========================================================================== */
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -19,7 +21,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, collection, onSnapshot, setDoc, getDoc,
-  deleteDoc, addDoc, query, serverTimestamp, arrayUnion,
+  deleteDoc, addDoc, updateDoc, query, serverTimestamp, arrayUnion, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ---------------------------------------------------------------------------
@@ -99,7 +101,12 @@ const state = {
   spendToday: 0,
   spendMonth: 0,
   nextEvent: null,
-  unsub: { selected: null, today: null, savings: null, spending: null, schedule: null },
+  spendRows: [],             // all expenses (newest first)
+  spendFilter: { cat: null, q: "" },
+  period: "month",           // insights period: week | month | year
+  budgets: { total: 0, cats: {} },
+  jars: [],                  // piggy banks
+  unsub: { selected: null, today: null, savings: null, spending: null, schedule: null, budgets: null, jars: null },
 };
 
 /* ===========================================================================
@@ -242,7 +249,7 @@ function unsubscribeAll() {
 
 function subscribeAll() {
   // tidy up any existing collection/today listeners first (rollover re-subscribes)
-  ["today", "savings", "spending", "schedule"].forEach((k) => {
+  ["today", "savings", "spending", "schedule", "budgets", "jars"].forEach((k) => {
     if (state.unsub[k]) { state.unsub[k](); state.unsub[k] = null; }
   });
 
@@ -271,8 +278,26 @@ function subscribeAll() {
     const month = today.slice(0, 7);
     state.spendToday = rows.filter((r) => r.date === today).reduce((s, r) => s + num(r.amount), 0);
     state.spendMonth = rows.filter((r) => (r.date || "").startsWith(month)).reduce((s, r) => s + num(r.amount), 0);
+    state.spendRows = rows;
     renderSpending(rows);
+    renderInsights();
+    renderBudget();
     renderDashboard();
+  });
+
+  // budgets (one settings doc)
+  state.unsub.budgets = onSnapshot(doc(state.db, "users", state.uid, "settings", "budgets"), (snap) => {
+    const d = snap.data() || {};
+    state.budgets = { total: num(d.total), cats: d.cats || {} };
+    renderBudget();
+    renderDashboard();
+  });
+
+  // piggy banks
+  state.unsub.jars = onSnapshot(col("jars"), (snap) => {
+    state.jars = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => ((a.createdAt && a.createdAt.seconds) || 9e12) - ((b.createdAt && b.createdAt.seconds) || 9e12));
+    renderJars();
   });
 
   // schedule
@@ -337,6 +362,8 @@ function renderDashboard() {
   $("#dash-next").innerHTML = nx
     ? `<strong>${esc(nx.title)}</strong><br><span class="muted small">${esc(fmtWhen(nx.when))}</span>`
     : '<span class="muted">Nothing scheduled</span>';
+
+  renderDashMoney();
 }
 
 function fmtWhen(whenStr) {
@@ -417,32 +444,531 @@ function renderSavings(rows) {
 }
 
 /* ---- SPENDING ---- */
+// Known categories (emoji + canonical name). Anything you type that isn't here
+// still works — it just gets a 🏷️ tag.
+const CATS = [
+  ["Food", "🍔"], ["Coffee", "☕"], ["Hangouts", "🎉"], ["Groceries", "🛒"],
+  ["Transport", "🚗"], ["Shopping", "🛍️"], ["Bills", "🧾"], ["Subscriptions", "🔁"],
+  ["Health", "💊"], ["Fun", "🎮"], ["Gifts", "🎁"], ["Other", "📦"],
+];
+const CAT_EMOJI = Object.fromEntries(CATS.map(([n, e]) => [n.toLowerCase(), e]));
+// "food " / "FOOD" -> "Food" so the same category always groups together.
+function catName(c) {
+  const t = String(c || "").trim();
+  if (!t) return "Other";
+  const known = CATS.find(([n]) => n.toLowerCase() === t.toLowerCase());
+  return known ? known[0] : t.charAt(0).toUpperCase() + t.slice(1);
+}
+const catEmoji = (c) => CAT_EMOJI[catName(c).toLowerCase()] || "🏷️";
+const sumAmt = (rows) => rows.reduce((s, r) => s + num(r.amount), 0);
+const money = (n) => fmtMoney(n);
+const daysInMonth = (key) => { const [y, m] = key.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const shortDay = (key) => { const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }); };
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+// Group rows into [{name, total, count}] sorted biggest first.
+function byCategory(rows) {
+  const m = {};
+  rows.forEach((r) => { const n = catName(r.category); (m[n] = m[n] || { name: n, total: 0, count: 0 }); m[n].total += num(r.amount); m[n].count++; });
+  return Object.values(m).sort((a, b) => b.total - a.total);
+}
+
+// Date window for the selected insights period, plus the matching previous window.
+function periodRange(period) {
+  const today = state.todayKey;
+  if (period === "week") {
+    const from = shiftKey(today, -6);
+    return { label: "Last 7 days", from, to: today,
+      prevFrom: shiftKey(from, -7), prevTo: shiftKey(today, -7), prevLabel: "previous 7 days" };
+  }
+  if (period === "year") {
+    const y = Number(today.slice(0, 4));
+    return { label: "This year", from: `${y}-01-01`, to: today,
+      prevFrom: `${y - 1}-01-01`, prevTo: `${y - 1}${today.slice(4)}`, prevLabel: "same time last year" };
+  }
+  // month: this month so far vs the same days of last month (a fair comparison)
+  const [y, m, d] = today.split("-").map(Number);
+  const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
+  const pmStr = `${py}-${String(pm).padStart(2, "0")}`;
+  const pd = Math.min(d, daysInMonth(pmStr + "-01"));
+  return { label: "This month", from: today.slice(0, 8) + "01", to: today,
+    prevFrom: pmStr + "-01", prevTo: `${pmStr}-${String(pd).padStart(2, "0")}`, prevLabel: "same days last month" };
+}
+const inRange = (rows, a, b) => rows.filter((r) => r.date && r.date >= a && r.date <= b);
+
+// Horizontal bars: one per category, length = share of the period total.
+function catBarsHTML(cats, total, { limit = 99, clickable = false } = {}) {
+  if (!cats.length) return '<div class="empty">No spending in this period.</div>';
+  const max = cats[0].total || 1;
+  return cats.slice(0, limit).map((c) => {
+    const pct = total ? Math.round((c.total / total) * 100) : 0;
+    const active = state.spendFilter.cat === c.name ? " on" : "";
+    return `
+    <${clickable ? 'button type="button"' : "div"} class="cat-bar${active}" ${clickable ? `data-cat="${esc(c.name)}"` : ""}
+         title="${esc(c.name)}: ${esc(money(c.total))} (${pct}%, ${c.count}×)">
+      <span class="cb-ico">${catEmoji(c.name)}</span>
+      <span class="cb-main">
+        <span class="cb-row"><span class="cb-name">${esc(c.name)}</span><span class="cb-amt">${esc(money(c.total))}</span></span>
+        <span class="cb-track"><span class="cb-fill" style="width:${Math.max(2, (c.total / max) * 100)}%"></span></span>
+        <span class="cb-sub">${pct}% · ${c.count} ${c.count === 1 ? "time" : "times"} · avg ${esc(money(c.total / c.count))}</span>
+      </span>
+    </${clickable ? "button" : "div"}>`;
+  }).join("");
+}
+
 function renderSpending(rows) {
   $("#spend-today").textContent = fmtMoney(state.spendToday).replace(" " + CURRENCY, "");
   $("#spend-month").textContent = fmtMoney(state.spendMonth).replace(" " + CURRENCY, "");
   $("#spend-cur1").textContent = CURRENCY;
   $("#spend-cur2").textContent = CURRENCY;
 
+  // filter chips: All + every category you've used (biggest first)
+  const allCats = byCategory(rows).map((c) => c.name);
+  const f = state.spendFilter;
+  $("#spend-filter").innerHTML = allCats.length ? [`<button type="button" class="chip${!f.cat ? " on" : ""}" data-fcat="">All</button>`]
+    .concat(allCats.map((n) => `<button type="button" class="chip${f.cat === n ? " on" : ""}" data-fcat="${esc(n)}">${catEmoji(n)} ${esc(n)}</button>`)).join("") : "";
+
+  const q = f.q.toLowerCase();
+  const shown = rows.filter((r) => (!f.cat || catName(r.category) === f.cat) &&
+    (!q || (r.note || "").toLowerCase().includes(q) || catName(r.category).toLowerCase().includes(q)));
+  $("#spend-filter-sum").textContent = (f.cat || q) ? `${shown.length} · ${money(sumAmt(shown))}` : "";
+
   const list = $("#spend-list");
   if (!rows.length) { list.innerHTML = '<div class="empty">No expenses yet.</div>'; return; }
+  if (!shown.length) { list.innerHTML = '<div class="empty">Nothing matches.</div>'; return; }
 
   // group by day
   const groups = {};
-  rows.forEach((r) => { (groups[r.date] = groups[r.date] || []).push(r); });
+  shown.forEach((r) => { (groups[r.date] = groups[r.date] || []).push(r); });
   const keys = Object.keys(groups).sort((a, b) => b.localeCompare(a));
   list.innerHTML = keys.map((k) => {
     const dayTotal = groups[k].reduce((s, r) => s + num(r.amount), 0);
     const items = groups[k].map((r) => `
       <div class="entry">
+        <span class="entry-ico">${catEmoji(r.category)}</span>
         <div class="entry-main">
-          <div class="entry-title">${esc(r.category || "Expense")}</div>
+          <div class="entry-title">${esc(catName(r.category))}</div>
           <div class="entry-sub">${r.note ? esc(r.note) : "&nbsp;"}</div>
         </div>
         <div class="entry-amount">${fmtMoney(r.amount)}</div>
-        <div class="entry-actions"><button data-del-spend="${esc(r.id)}" aria-label="Delete">🗑️</button></div>
+        <div class="entry-actions">
+          <button data-edit-spend="${esc(r.id)}" aria-label="Edit">✏️</button>
+          <button data-del-spend="${esc(r.id)}" aria-label="Delete">🗑️</button>
+        </div>
       </div>`).join("");
     return `<div class="group-head">${esc(dayLabel(k))}<span class="group-total">${fmtMoney(dayTotal)}</span></div>${items}`;
   }).join("");
+}
+
+function renderInsights() {
+  const rows = state.spendRows;
+  const R = periodRange(state.period);
+  const cur = inRange(rows, R.from, R.to);
+  const prev = inRange(rows, R.prevFrom, R.prevTo);
+  const total = sumAmt(cur), prevTotal = sumAmt(prev);
+
+  $("#ins-label").textContent = R.label;
+  $("#ins-total").textContent = fmtMoney(total).replace(" " + CURRENCY, "");
+  $("#ins-cur").textContent = CURRENCY;
+
+  // vs previous period
+  const dEl = $("#ins-delta");
+  if (prevTotal > 0) {
+    const ch = ((total - prevTotal) / prevTotal) * 100;
+    const up = ch >= 0;
+    dEl.className = "delta " + (up ? "up" : "down");
+    dEl.textContent = `${up ? "▲" : "▼"} ${Math.abs(Math.round(ch))}%`;
+    dEl.title = `vs ${R.prevLabel} (${money(prevTotal)})`;
+  } else { dEl.className = "delta"; dEl.textContent = ""; }
+
+  // meta line: avg per day, count, projection
+  const nDays = Math.round((Date.parse(R.to) - Date.parse(R.from)) / 86400000) + 1;
+  const meta = [`${cur.length} expense${cur.length === 1 ? "" : "s"}`, `avg ${money(total / nDays)}/day`];
+  if (prevTotal > 0) meta.push(`${money(prevTotal)} ${R.prevLabel}`);
+  if (state.period === "month") {
+    const dim = daysInMonth(R.to), d = Number(R.to.slice(8));
+    if (d < dim && total > 0) meta.push(`on pace for ${money((total / d) * dim)}`);
+  }
+  $("#ins-meta").textContent = meta.join(" · ");
+
+  // categories
+  const cats = byCategory(cur);
+  $("#ins-cats").innerHTML = catBarsHTML(cats, total, { clickable: true });
+
+  // trend bars
+  let bars = [];
+  if (state.period === "year") {
+    const y = R.from.slice(0, 4);
+    bars = MONTHS.map((mn, i) => { const k = `${y}-${String(i + 1).padStart(2, "0")}`;
+      return { key: k, label: mn, short: mn[0], v: sumAmt(cur.filter((r) => r.date.startsWith(k))), future: k > R.to.slice(0, 7) }; });
+  } else {
+    const end = state.period === "month" ? R.from.slice(0, 8) + String(daysInMonth(R.from)).padStart(2, "0") : R.to;
+    for (let k = R.from; k <= end; k = shiftKey(k, 1)) {
+      bars.push({ key: k, label: shortDay(k), short: state.period === "week" ? shortDay(k).slice(0, 2) : String(Number(k.slice(8))),
+        v: sumAmt(cur.filter((r) => r.date === k)), future: k > R.to });
+    }
+  }
+  const bmax = Math.max(...bars.map((b) => b.v), 0) || 1;
+  const every = bars.length > 14 ? 5 : 1; // label every 5th day in month view
+  $("#ins-trend").innerHTML = bars.map((b, i) => `
+    <button type="button" class="tb${b.future ? " future" : ""}${b.key === state.todayKey ? " today" : ""}"
+            data-read="${esc(b.label)} · ${esc(money(b.v))}" aria-label="${esc(b.label)}: ${esc(money(b.v))}">
+      <span class="tb-bar" style="height:${b.v ? Math.max(4, (b.v / bmax) * 100) : 0}%"></span>
+      <span class="tb-lbl">${(i % every === 0 || every === 1) ? esc(b.short) : ""}</span>
+    </button>`).join("");
+  $("#ins-trend-read").textContent = "Tap a bar to see the " + (state.period === "year" ? "month" : "day");
+
+  // top spots: group by the note ("where / what")
+  const spots = {};
+  cur.forEach((r) => { const n = (r.note || "").trim(); if (!n) return; const k = n.toLowerCase();
+    (spots[k] = spots[k] || { name: n, total: 0, count: 0, cat: r.category }); spots[k].total += num(r.amount); spots[k].count++; });
+  const top = Object.values(spots).sort((a, b) => b.total - a.total).slice(0, 5);
+  $("#ins-spots").innerHTML = top.length ? top.map((s) => `
+    <div class="entry">
+      <span class="entry-ico">${catEmoji(s.cat)}</span>
+      <div class="entry-main"><div class="entry-title">${esc(s.name)}</div>
+        <div class="entry-sub">${s.count} visit${s.count === 1 ? "" : "s"} · avg ${esc(money(s.total / s.count))}</div></div>
+      <div class="entry-amount">${esc(money(s.total))}</div>
+    </div>`).join("") : '<div class="empty">Add a note like “Starbucks” to see your top spots.</div>';
+
+  // plain-English takeaways
+  const notes = [];
+  if (cats[0] && total) notes.push(`${catEmoji(cats[0].name)} <b>${esc(cats[0].name)}</b> is your biggest spend — ${Math.round((cats[0].total / total) * 100)}% of the total.`);
+  const freq = [...cats].sort((a, b) => b.count - a.count)[0];
+  if (freq && freq.count > 1 && freq !== cats[0]) notes.push(`${catEmoji(freq.name)} You spend on <b>${esc(freq.name)}</b> most often — ${freq.count} times, about ${esc(money(freq.total / freq.count))} each.`);
+  if (state.period !== "year") {
+    const past = bars.filter((b) => !b.future);
+    const big = past.reduce((a, b) => (b.v > (a ? a.v : 0) ? b : a), null);
+    if (big && big.v) notes.push(`📈 Biggest day: <b>${esc(big.label)}</b> — ${esc(money(big.v))}.`);
+    const zero = past.filter((b) => !b.v).length;
+    if (past.length) notes.push(`🌱 ${zero} no-spend day${zero === 1 ? "" : "s"} out of ${past.length}.`);
+  }
+  if (prevTotal > 0) {
+    const prevCats = Object.fromEntries(byCategory(prev).map((c) => [c.name, c.total]));
+    const jumps = cats.map((c) => ({ ...c, diff: c.total - (prevCats[c.name] || 0) })).sort((a, b) => b.diff - a.diff);
+    if (jumps[0] && jumps[0].diff > 0) notes.push(`⬆️ <b>${esc(jumps[0].name)}</b> is up ${esc(money(jumps[0].diff))} vs ${esc(R.prevLabel)}.`);
+  }
+  $("#ins-notes").innerHTML = notes.length ? notes.map((n) => `<li>${n}</li>`).join("") : '<li class="muted">Log a few expenses and tips will show up here.</li>';
+}
+
+// Monthly budget card (overall + per category) with "safe to spend per day".
+function budgetHTML({ compact = false } = {}) {
+  const B = state.budgets, month = state.todayKey.slice(0, 7);
+  const rows = state.spendRows.filter((r) => (r.date || "").startsWith(month));
+  const spent = sumAmt(rows);
+  const catSpent = Object.fromEntries(byCategory(rows).map((c) => [c.name, c.total]));
+  const catEntries = Object.entries(B.cats || {}).filter(([, v]) => num(v) > 0);
+  if (!B.total && !catEntries.length) return compact ? "" : '<div class="empty">No budget yet. Tap “Set budgets” to add a monthly limit.</div>';
+
+  const daysLeft = daysInMonth(state.todayKey) - Number(state.todayKey.slice(8)) + 1;
+  const bar = (name, used, limit, ico) => {
+    const pct = limit ? (used / limit) * 100 : 0;
+    const cls = pct >= 100 ? "over" : pct >= 80 ? "warn" : "";
+    const left = limit - used;
+    return `<div class="bud-row ${cls}">
+      <div class="cb-row"><span class="cb-name">${ico} ${esc(name)}</span>
+        <span class="cb-amt">${esc(money(used))} <span class="muted small">/ ${esc(money(limit))}</span></span></div>
+      <span class="cb-track"><span class="cb-fill" style="width:${Math.min(100, pct)}%"></span></span>
+      <span class="cb-sub">${left >= 0 ? `${esc(money(left))} left` : `⚠️ ${esc(money(-left))} over`}</span>
+    </div>`;
+  };
+  let h = "";
+  if (B.total) {
+    const left = B.total - spent;
+    if (compact) return left >= 0
+      ? `Budget: <b>${esc(money(left))}</b> left · ≈ ${esc(money(left / daysLeft))}/day for ${daysLeft} day${daysLeft === 1 ? "" : "s"}`
+      : `⚠️ Budget: <b>${esc(money(-left))}</b> over this month`;
+    h += `<div class="safe"><span class="muted small">Safe to spend per day</span>
+      <div class="stat-mid">${left > 0 ? esc(money(left / daysLeft)) : esc(money(0)) + " — over budget"}</div>
+      <span class="muted small">${daysLeft} day${daysLeft === 1 ? "" : "s"} left this month</span></div>`;
+    h += bar("All spending", spent, B.total, "💰");
+  }
+  if (compact) return "";
+  h += catEntries.sort((a, b) => num(b[1]) - num(a[1])).map(([n, v]) => bar(n, catSpent[catName(n)] || 0, num(v), catEmoji(n))).join("");
+  return h;
+}
+function renderBudget() { const el = $("#budget-box"); if (el) el.innerHTML = budgetHTML(); }
+
+// Dashboard mini card: top 4 categories this month + budget line.
+function renderDashMoney() {
+  const month = state.todayKey.slice(0, 7);
+  const rows = state.spendRows.filter((r) => (r.date || "").startsWith(month));
+  $("#dash-cats").innerHTML = catBarsHTML(byCategory(rows), sumAmt(rows), { limit: 4 });
+  $("#dash-budget").innerHTML = budgetHTML({ compact: true });
+}
+
+function openBudgetModal() {
+  const B = state.budgets;
+  const used = byCategory(state.spendRows).map((c) => c.name);
+  const names = [...new Set(CATS.map(([n]) => n).concat(used, Object.keys(B.cats || {}).map(catName)))];
+  const body = $("#modal-body");
+  body.className = "modal-body-grid budget-grid";
+  body.innerHTML = `
+    <div class="full"><label>💰 Monthly total</label>
+      <input data-b="__total" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 400" value="${B.total || ""}"></div>
+    ${names.map((n) => `<div><label>${catEmoji(n)} ${esc(n)}</label>
+      <input data-b="${esc(n)}" type="number" inputmode="decimal" step="any" min="0" placeholder="—" value="${num((B.cats || {})[n]) || ""}"></div>`).join("")}
+    <p class="muted small full">Leave blank for no limit.</p>`;
+  $("#modal-title").textContent = "Monthly budgets";
+  $("#modal").classList.remove("hidden");
+  $("#modal-save").onclick = async () => {
+    const cats = {}; let total = 0;
+    $$("#modal-body [data-b]").forEach((i) => {
+      const v = num(i.value);
+      if (i.dataset.b === "__total") total = v; else if (v > 0) cats[i.dataset.b] = v;
+    });
+    try {
+      await setDoc(doc(state.db, "users", state.uid, "settings", "budgets"), { total, cats });
+      closeModal(); toast("Budgets saved");
+    } catch (err) { toast("Error: " + err.message); }
+  };
+}
+
+function openExpenseModal(id) {
+  const r = state.spendRows.find((x) => x.id === id);
+  if (!r) return;
+  const body = $("#modal-body");
+  body.className = "modal-body-grid";
+  body.innerHTML = `
+    <div><label>Date</label><input data-k="date" type="date" value="${esc(r.date)}"></div>
+    <div><label>Amount</label><input data-k="amount" type="number" inputmode="decimal" step="any" value="${esc(r.amount)}"></div>
+    <div><label>Category</label><input data-k="category" type="text" list="cat-list" value="${esc(catName(r.category))}"></div>
+    <div><label>Where / what</label><input data-k="note" type="text" value="${esc(r.note || "")}"></div>`;
+  $("#modal-title").textContent = "Edit expense";
+  $("#modal").classList.remove("hidden");
+  $("#modal-save").onclick = async () => {
+    const v = {}; $$("#modal-body [data-k]").forEach((i) => { v[i.dataset.k] = i.value; });
+    try {
+      await updateDoc(doc(col("spending"), id), {
+        date: v.date || r.date, amount: num(v.amount),
+        category: catName(v.category), note: v.note.trim(),
+      });
+      closeModal(); toast("Saved");
+    } catch (err) { toast("Error: " + err.message); }
+  };
+}
+
+function wireSpendingExtras() {
+  // quick category chips above the form
+  $("#cat-chips").innerHTML = CATS.map(([n, e]) => `<button type="button" class="chip" data-chip="${n}">${e} ${n}</button>`).join("");
+  $("#cat-chips").addEventListener("click", (e) => {
+    const c = e.target.closest("[data-chip]"); if (!c) return;
+    $("#spend-category").value = c.dataset.chip;
+    $$("#cat-chips .chip").forEach((x) => x.classList.toggle("on", x === c));
+    $("#spend-amount").focus();
+  });
+  $("#spend-category").addEventListener("input", () => {
+    const v = catName($("#spend-category").value);
+    $$("#cat-chips .chip").forEach((x) => x.classList.toggle("on", x.dataset.chip === v));
+  });
+
+  // insights period switch
+  $("#ins-period").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-period]"); if (!b) return;
+    state.period = b.dataset.period;
+    $$("#ins-period [data-period]").forEach((x) => x.classList.toggle("on", x === b));
+    renderInsights();
+  });
+  // tap a category bar -> filter the history to it (tap again to clear)
+  $("#ins-cats").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cat]"); if (!b) return;
+    state.spendFilter.cat = state.spendFilter.cat === b.dataset.cat ? null : b.dataset.cat;
+    renderSpending(state.spendRows); renderInsights();
+    if (state.spendFilter.cat) $("#spend-search").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  // tap a trend bar -> readout
+  $("#ins-trend").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-read]"); if (!b) return;
+    $$("#ins-trend .tb").forEach((x) => x.classList.toggle("sel", x === b));
+    $("#ins-trend-read").textContent = b.dataset.read;
+  });
+
+  // history filters
+  $("#spend-filter").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fcat]"); if (!b) return;
+    state.spendFilter.cat = b.dataset.fcat || null;
+    renderSpending(state.spendRows); renderInsights();
+  });
+  let qt;
+  $("#spend-search").addEventListener("input", (e) => {
+    clearTimeout(qt);
+    qt = setTimeout(() => { state.spendFilter.q = e.target.value.trim(); renderSpending(state.spendRows); }, 150);
+  });
+
+  $("#btn-budget").addEventListener("click", openBudgetModal);
+}
+
+/* ---- PIGGY BANKS (savings jars) ---- */
+// Each shape is one SVG path on a 100x100 canvas. The jar "fills up" inside
+// the shape as you get closer to the goal.
+const SHAPES = {
+  piggy: { label: "Piggy", d: "M22 50c0-17 15-29 34-29 11 0 20 3 26 9l9-4-2 13c3 4 5 8 5 12v6h-7c-3 7-8 12-14 15v12H61v-8c-5 1-9 1-14 0v8H35V78c-9-5-14-12-15-20h-8V46h9z" },
+  jar:   { label: "Jar",   d: "M30 10h40v11h-4v6c10 4 17 12 17 24v32c0 7-5 12-12 12H29c-7 0-12-5-12-12V51c0-12 7-20 17-24v-6h-4z" },
+  heart: { label: "Heart", d: "M50 90C19 67 7 51 7 32 7 18 18 8 32 8c8 0 14 4 18 10 4-6 10-10 18-10 14 0 25 10 25 24 0 19-12 35-43 58z" },
+  star:  { label: "Star",  d: "M50 5l13.2 28 30.8 3.8-22.7 21 6 30.5L50 73 22.7 88.3l6-30.5L6 36.8 36.8 33z" },
+  coin:  { label: "Coin",  d: "M50 6a44 44 0 1 1-.01 0z" },
+  house: { label: "House", d: "M50 7l43 37H82v47H18V44H7z" },
+  safe:  { label: "Safe",  d: "M16 12h68a8 8 0 0 1 8 8v58a8 8 0 0 1-8 8h-4v6H68v-6H32v6H20v-6h-4a8 8 0 0 1-8-8V20a8 8 0 0 1 8-8z" },
+  gem:   { label: "Gem",   d: "M28 12h44l22 24-44 54L6 36z" },
+};
+const JAR_COLORS = ["#c9794e", "#5a7d4f", "#d4a72c", "#c25b7a", "#4f86a8", "#7d5ba6"];
+
+function jarSVG(shape, color, frac, id) {
+  const s = SHAPES[shape] || SHAPES.piggy;
+  const f = Math.max(0, Math.min(1, frac));
+  const y = 100 - f * 100;
+  const cid = "clip-" + id;
+  // piggy gets a little eye + coin slot so it reads as a pig
+  const extra = shape === "piggy"
+    ? '<circle cx="74" cy="42" r="3" fill="currentColor" opacity=".55"/><rect x="44" y="27" width="16" height="3.5" rx="1.75" fill="currentColor" opacity=".45"/>'
+    : "";
+  return `<svg viewBox="0 0 100 100" class="jar-svg" aria-hidden="true">
+    <defs><clipPath id="${cid}"><path d="${s.d}"/></clipPath></defs>
+    <path d="${s.d}" fill="${color}" opacity=".16"/>
+    <g clip-path="url(#${cid})">
+      <rect class="jar-liquid" x="0" y="${y}" width="100" height="${100 - y}" fill="${color}"/>
+      <path d="M0 ${y} q12.5 -4 25 0 t25 0 t25 0 t25 0 v6 H0z" fill="#fff" opacity=".18"/>
+    </g>
+    <path d="${s.d}" fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round"/>
+    ${extra}
+  </svg>`;
+}
+
+function renderJars() {
+  const grid = $("#jar-grid");
+  if (!grid) return;
+  const inJars = state.jars.reduce((s, j) => s + num(j.balance), 0);
+  $("#jar-sum").textContent = state.jars.length ? `${fmtMoney(inJars)} in ${state.jars.length} piggy bank${state.jars.length === 1 ? "" : "s"}` : "";
+  if (!state.jars.length) {
+    grid.innerHTML = '<div class="empty jar-empty">No piggy banks yet. Tap “+ New” to make one — give it a name, a shape and a goal.</div>';
+    return;
+  }
+  grid.innerHTML = state.jars.map((j) => {
+    const bal = num(j.balance), goal = num(j.goal);
+    const frac = goal ? bal / goal : (bal > 0 ? 0.6 : 0);
+    const pct = goal ? Math.round((bal / goal) * 100) : null;
+    return `<div class="jar" data-jar="${esc(j.id)}" style="--jar:${esc(j.color || JAR_COLORS[0])}">
+      <button type="button" class="jar-more" data-jact="edit" aria-label="Edit">⋯</button>
+      ${jarSVG(j.shape, j.color || JAR_COLORS[0], frac, j.id)}
+      <div class="jar-name">${esc(j.name || "Piggy bank")}</div>
+      <div class="jar-bal">${esc(fmtMoney(bal))}</div>
+      <div class="jar-goal muted small">${goal ? `${pct >= 100 ? "🎉 " : ""}${pct}% of ${esc(fmtMoney(goal))}` : "No goal"}</div>
+      ${goal ? `<div class="progress jar-prog"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ""}
+      <div class="jar-actions">
+        <button type="button" class="btn btn-primary small" data-jact="in">+ Add</button>
+        <button type="button" class="btn btn-ghost small" data-jact="out">− Take</button>
+      </div>
+      <button type="button" class="jar-hist muted small" data-jact="hist">History</button>
+    </div>`;
+  }).join("");
+}
+
+// Create / edit a piggy bank: name, shape, color, goal.
+function openJarModal(jar) {
+  const editing = !!jar;
+  let shape = (jar && jar.shape) || "piggy";
+  let color = (jar && jar.color) || JAR_COLORS[0];
+  const body = $("#modal-body");
+  body.className = "modal-body-grid";
+  const draw = () => {
+    body.innerHTML = `
+      <div class="jar-preview">${jarSVG(shape, color, 0.55, "preview")}</div>
+      <div><label>Name</label><input data-j="name" type="text" placeholder="e.g. Trip to Japan" value="${esc(body.dataset.name ?? (jar ? jar.name : ""))}"></div>
+      <div><label>Shape</label><div class="shape-pick">${Object.entries(SHAPES).map(([k, s]) =>
+        `<button type="button" class="shape-opt${k === shape ? " on" : ""}" data-shape="${k}" title="${s.label}">${jarSVG(k, color, 0.55, "opt-" + k)}<span>${s.label}</span></button>`).join("")}</div></div>
+      <div><label>Color</label><div class="color-pick">${JAR_COLORS.map((c) =>
+        `<button type="button" class="color-opt${c === color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join("")}</div></div>
+      <div><label>Goal (optional)</label><input data-j="goal" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 500" value="${esc(body.dataset.goal ?? (jar && jar.goal ? jar.goal : ""))}"></div>
+      ${editing ? '<button type="button" class="btn btn-ghost small jar-del" data-jdel>🗑️ Delete this piggy bank</button>' : ""}`;
+  };
+  delete body.dataset.name; delete body.dataset.goal;
+  draw();
+  body.onclick = async (e) => {
+    const sh = e.target.closest("[data-shape]"), co = e.target.closest("[data-color]");
+    if (sh || co) {
+      // keep what was typed while re-drawing
+      body.dataset.name = $("[data-j=name]", body).value; body.dataset.goal = $("[data-j=goal]", body).value;
+      if (sh) shape = sh.dataset.shape; if (co) color = co.dataset.color;
+      draw(); return;
+    }
+    if (e.target.closest("[data-jdel]")) {
+      if (num(jar.balance) > 0 && !confirm(`${jar.name} still has ${fmtMoney(jar.balance)}. Delete anyway?`)) return;
+      if (!num(jar.balance) && !confirm("Delete this piggy bank?")) return;
+      await deleteDoc(doc(col("jars"), jar.id)); closeModal(); toast("Deleted");
+    }
+  };
+  $("#modal-title").textContent = editing ? "Edit piggy bank" : "New piggy bank";
+  $("#modal-save").textContent = editing ? "Save" : "Create";
+  $("#modal").classList.remove("hidden");
+  $("#modal-save").onclick = async () => {
+    const name = $("[data-j=name]", body).value.trim();
+    if (!name) { toast("Give it a name"); return; }
+    const data = { name, shape, color, goal: num($("[data-j=goal]", body).value) };
+    try {
+      if (editing) await updateDoc(doc(col("jars"), jar.id), data);
+      else await addDoc(col("jars"), { ...data, balance: 0, history: [], createdAt: serverTimestamp() });
+      closeModal(); toast(editing ? "Saved" : "Piggy bank created 🐷");
+    } catch (err) { toast("Error: " + err.message); }
+  };
+}
+
+// Put money in / take money out.
+function openJarMoveModal(jar, dir) {
+  const body = $("#modal-body");
+  body.className = "modal-body-grid";
+  body.innerHTML = `
+    <div class="muted small">${esc(jar.name)} · balance ${esc(fmtMoney(jar.balance))}</div>
+    <div><label>Amount</label><input data-m="amount" type="number" inputmode="decimal" step="any" min="0" autofocus></div>
+    <div><label>Note (optional)</label><input data-m="note" type="text" placeholder="${dir === "in" ? "e.g. Salary" : "e.g. Bought tickets"}"></div>`;
+  $("#modal-title").textContent = dir === "in" ? "Add to " + jar.name : "Take from " + jar.name;
+  $("#modal-save").textContent = dir === "in" ? "Add" : "Take out";
+  $("#modal").classList.remove("hidden");
+  setTimeout(() => { const i = $("[data-m=amount]", body); if (i) i.focus(); }, 50);
+  $("#modal-save").onclick = async () => {
+    const amt = num($("[data-m=amount]", body).value);
+    if (amt <= 0) { toast("Enter an amount"); return; }
+    if (dir === "out" && amt > num(jar.balance) + 1e-9) { toast("That's more than what's inside"); return; }
+    const signed = dir === "in" ? amt : -amt;
+    try {
+      await updateDoc(doc(col("jars"), jar.id), {
+        balance: increment(signed),
+        history: arrayUnion({ id: String(Date.now()) + Math.random().toString(36).slice(2, 6), amount: signed,
+          note: $("[data-m=note]", body).value.trim(), date: tzDayKey(), ts: Date.now() }),
+      });
+      closeModal();
+      const goal = num(jar.goal), after = num(jar.balance) + signed;
+      toast(dir === "in" && goal && after >= goal && num(jar.balance) < goal ? "🎉 Goal reached!" : (dir === "in" ? "Added" : "Taken out"));
+    } catch (err) { toast("Error: " + err.message); }
+  };
+}
+
+function openJarHistory(jar) {
+  const h = [...(jar.history || [])].sort((a, b) => num(b.ts) - num(a.ts));
+  const body = $("#modal-body");
+  body.className = "";
+  body.innerHTML = h.length ? `<div class="entry-list jar-hist-list">${h.map((x) => `
+    <div class="entry"><div class="entry-main">
+      <div class="entry-title">${x.amount >= 0 ? "Added" : "Took out"}</div>
+      <div class="entry-sub">${esc(dayLabel(x.date))}${x.note ? " · " + esc(x.note) : ""}</div></div>
+      <div class="entry-amount ${x.amount >= 0 ? "pos" : "neg"}">${x.amount >= 0 ? "+" : "−"}${esc(fmtMoney(Math.abs(x.amount)))}</div>
+    </div>`).join("")}</div>` : '<div class="empty">Nothing yet.</div>';
+  $("#modal-title").textContent = jar.name + " — history";
+  $("#modal-save").style.display = "none";
+  $("#modal-cancel").textContent = "Close";
+  $("#modal").classList.remove("hidden");
+}
+
+function wireJars() {
+  $("#btn-new-jar").addEventListener("click", () => openJarModal(null));
+  $("#jar-grid").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-jact]"); if (!b) return;
+    const jar = state.jars.find((j) => j.id === b.closest("[data-jar]").dataset.jar); if (!jar) return;
+    const a = b.dataset.jact;
+    if (a === "in" || a === "out") openJarMoveModal(jar, a);
+    else if (a === "edit") openJarModal(jar);
+    else if (a === "hist") openJarHistory(jar);
+  });
 }
 
 /* ---- SCHEDULE ---- */
@@ -650,11 +1176,16 @@ function openEntryModal(title, initial, onSave) {
     const vals = {};
     $$("#modal-body [data-k]").forEach((i) => { vals[i.dataset.k] = i.value; });
     if (!vals.name.trim()) { toast("Name required"); return; }
-    try { await onSave(vals); $("#modal").classList.add("hidden"); }
+    try { await onSave(vals); closeModal(); }
     catch (err) { toast("Error: " + err.message); }
   };
 }
-function closeModal() { $("#modal").classList.add("hidden"); }
+function closeModal() {
+  $("#modal").classList.add("hidden");
+  // reset anything a custom modal changed
+  $("#modal-save").style.display = ""; $("#modal-save").textContent = "Save";
+  $("#modal-cancel").textContent = "Cancel"; $("#modal-body").onclick = null;
+}
 
 /* ===========================================================================
  * STATIC UI WIRING
@@ -862,12 +1393,17 @@ function wireStaticUI() {
       createdAt: serverTimestamp(),
     });
     $("#spend-amount").value = ""; $("#spend-category").value = ""; $("#spend-note").value = "";
+    $$("#cat-chips .chip").forEach((c) => c.classList.remove("on"));
     toast("Added");
   });
   $("#spend-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-del-spend]");
-    if (b && confirm("Delete?")) deleteDoc(doc(col("spending"), b.dataset.delSpend));
+    if (b && confirm("Delete?")) { deleteDoc(doc(col("spending"), b.dataset.delSpend)); return; }
+    const ed = e.target.closest("[data-edit-spend]");
+    if (ed) openExpenseModal(ed.dataset.editSpend);
   });
+  wireSpendingExtras();
+  wireJars();
 
   // ---- Schedule form ----
   const pad2 = (n) => String(n).padStart(2, "0");

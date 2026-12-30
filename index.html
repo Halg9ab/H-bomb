@@ -89,9 +89,16 @@
             <div class="muted small" id="dash-savings-sub">—</div>
           </div>
 
-          <div class="glass card stat-card">
+          <div class="glass card stat-card dash-wide">
             <div class="stat-head"><span class="stat-ico">📅</span><span>Next up</span></div>
             <div id="dash-next" class="next-item muted">Nothing scheduled</div>
+          </div>
+
+          <!-- NEW: where the money went this month -->
+          <div class="glass card stat-card dash-wide" id="dash-money-card">
+            <div class="stat-head"><span class="stat-ico">🧭</span><span>Where your money went this month</span></div>
+            <div id="dash-cats" class="cat-bars compact"></div>
+            <div id="dash-budget" class="muted small"></div>
           </div>
         </div>
       </section>
@@ -168,6 +175,15 @@
           <div class="card-head"><h3>Savings total</h3></div>
           <div class="stat-big big-accent"><span id="sav-total">0</span> <span class="stat-unit" id="sav-cur"></span></div>
         </div>
+        <!-- NEW: piggy banks -->
+        <div class="glass card">
+          <div class="card-head">
+            <h3>Piggy banks</h3>
+            <button id="btn-new-jar" type="button" class="btn btn-primary small">+ New</button>
+          </div>
+          <div id="jar-sum" class="muted small jar-sum"></div>
+          <div id="jar-grid" class="jar-grid"></div>
+        </div>
         <div class="glass card">
           <div class="card-head"><h3>Add savings</h3></div>
           <form id="sav-form" class="form-grid">
@@ -192,23 +208,70 @@
             <div><span class="muted small">This month</span><div class="stat-mid"><span id="spend-month">0</span> <span id="spend-cur2"></span></div></div>
           </div>
         </div>
+
+        <!-- NEW: Insights — how much, on what, compared to before -->
+        <div class="glass card">
+          <div class="card-head">
+            <h3>Insights</h3>
+            <span class="seg" role="group" id="ins-period">
+              <button type="button" data-period="week">Week</button>
+              <button type="button" data-period="month" class="on">Month</button>
+              <button type="button" data-period="year">Year</button>
+            </span>
+          </div>
+          <div class="ins-top">
+            <div>
+              <div class="muted small" id="ins-label">This month</div>
+              <div class="stat-big"><span id="ins-total">0</span> <span class="stat-unit" id="ins-cur"></span></div>
+            </div>
+            <span id="ins-delta" class="delta"></span>
+          </div>
+          <div class="ins-meta muted small" id="ins-meta"></div>
+
+          <h4 class="sub-head">Where it went</h4>
+          <div id="ins-cats" class="cat-bars"></div>
+
+          <h4 class="sub-head">Trend</h4>
+          <div id="ins-trend" class="trend" role="img" aria-label="Spending trend"></div>
+          <div id="ins-trend-read" class="muted small trend-read">Tap a bar to see the day</div>
+
+          <h4 class="sub-head">Top spots</h4>
+          <div id="ins-spots" class="entry-list"></div>
+
+          <h4 class="sub-head">Good to know</h4>
+          <ul id="ins-notes" class="ins-notes"></ul>
+        </div>
+
+        <!-- NEW: Monthly budgets -->
+        <div class="glass card">
+          <div class="card-head">
+            <h3>Budget</h3>
+            <button id="btn-budget" type="button" class="btn btn-ghost small">Set budgets</button>
+          </div>
+          <div id="budget-box"></div>
+        </div>
+
         <div class="glass card">
           <div class="card-head"><h3>Add expense</h3></div>
+          <div id="cat-chips" class="chips" aria-label="Quick categories"></div>
           <form id="spend-form" class="form-grid">
             <input type="date" id="spend-date" required />
             <input type="number" id="spend-amount" placeholder="Amount" step="0.001" min="0" inputmode="decimal" required />
             <input type="text" id="spend-category" placeholder="Category (e.g. Food)" list="cat-list" />
             <datalist id="cat-list">
-              <option>Food</option><option>Transport</option><option>Groceries</option>
-              <option>Bills</option><option>Shopping</option><option>Health</option>
-              <option>Fun</option><option>Other</option>
+              <option>Food</option><option>Coffee</option><option>Hangouts</option>
+              <option>Groceries</option><option>Transport</option><option>Shopping</option>
+              <option>Bills</option><option>Subscriptions</option><option>Health</option>
+              <option>Fun</option><option>Gifts</option><option>Other</option>
             </datalist>
-            <input type="text" id="spend-note" placeholder="Note (optional)" />
+            <input type="text" id="spend-note" placeholder="Where / what? (e.g. Starbucks)" />
             <button class="btn btn-primary" type="submit">Add</button>
           </form>
         </div>
         <div class="glass card">
-          <div class="card-head"><h3>History</h3></div>
+          <div class="card-head"><h3>History</h3><span class="muted small" id="spend-filter-sum"></span></div>
+          <input type="text" id="spend-search" class="search-input" placeholder="Search notes or categories" autocomplete="off" />
+          <div id="spend-filter" class="chips small-chips"></div>
           <div id="spend-list" class="entry-list grouped"></div>
         </div>
       </section>
