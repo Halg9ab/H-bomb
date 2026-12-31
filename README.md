@@ -112,6 +112,17 @@ use the "Install app" prompt.)
   toggle, so food eaten after midnight can still be logged to the previous day.
 - **Diet goal** is editable per day (top of the Diet tab) and saved automatically.
 - **Everything syncs live** — log on your phone, watch it appear on your laptop.
+- **Spending insights:** pick Week / Month / Year to see the total, the change vs the
+  previous period, a bar per category (tap one to filter History), a daily trend,
+  your top spots (from the "Where / what" note) and short tips. Use the category
+  chips to log faster.
+- **Budgets:** tap **Set budgets** on the Spending tab for a monthly total and
+  per-category limits. It shows how much is safe to spend per day for the rest of
+  the month.
+- **Piggy banks:** on the Savings tab tap **+ New**, name it, pick a shape and
+  color, and optionally set a goal. Use **+ Add** / **− Take** to move money; the
+  shape fills up as you reach the goal. Piggy banks are separate from the
+  Savings total.
 
 ---
 
